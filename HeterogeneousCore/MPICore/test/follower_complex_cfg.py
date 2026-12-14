@@ -15,6 +15,10 @@ process.MessageLogger.cerr.MPI = cms.untracked.PSet(
 process.load("HeterogeneousCore.MPIServices.MPIService_cfi")
 process.load("HeterogeneousCore.MPIServices.MPIConsistencyChecker_cfi")
 
+# needed for the portable MPI modules
+process.load("Configuration.StandardSequences.Accelerators_cff")
+process.load("HeterogeneousCore.AlpakaCore.ProcessAcceleratorAlpaka_cfi")
+
 from HeterogeneousCore.MPICore.modules import *
 
 process.source = MPISource(
@@ -24,7 +28,7 @@ process.source = MPISource(
 
 process.maxEvents.input = -1
 
-process.receiver = MPIReceiver(
+process.receiver = MPIReceiverPortable_alpaka(
     upstream = "source",
     instance = 42,
     products = [

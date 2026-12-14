@@ -20,7 +20,6 @@
 #include "FWCore/MessageLogger/interface/MessageLogger.h"
 #include "HeterogeneousCore/MPICore/interface/MPIChannel.h"
 #include "HeterogeneousCore/MPICore/interface/messages.h"
-#include "HeterogeneousCore/TrivialSerialisation/interface/ReaderBase.h"
 
 namespace {
   // copy the content of an std::string-like object to an N-sized char buffer:
@@ -283,19 +282,12 @@ MPI_Status MPIChannel::receiveEventAuxiliary_(edm::EventAuxiliary& aux, unsigned
   return status;
 }
 
-void MPIChannel::sendMetadata(int instance, std::shared_ptr<ProductMetadataBuilder> meta) {
-  int tag = EDM_MPI_SendMetadata | instance * EDM_MPI_MessageTagWidth_;
-  MPI_Ssend(meta->data(), meta->size(), MPI_BYTE, dest_, tag, comm_);
-}
-
 MPI_Request MPIChannel::sendMetadataAsync(int instance, std::shared_ptr<ProductMetadataBuilder> meta) {
   int tag = EDM_MPI_SendMetadata | instance * EDM_MPI_MessageTagWidth_;
   MPI_Request request;
   MPI_Isend(meta->data(), meta->size(), MPI_BYTE, dest_, tag, comm_, &request);
   return request;
 }
-
-void MPIChannel::waitMetadata(MPI_Request& request) { MPI_Wait(&request, MPI_STATUS_IGNORE); }
 
 void MPIChannel::receiveMetadata(int instance, std::shared_ptr<ProductMetadataBuilder> meta) {
   int tag = EDM_MPI_SendMetadata | instance * EDM_MPI_MessageTagWidth_;
@@ -305,11 +297,6 @@ void MPIChannel::receiveMetadata(int instance, std::shared_ptr<ProductMetadataBu
 void MPIChannel::receiveMetadataAsync(int instance, std::shared_ptr<ProductMetadataBuilder> meta) {
   int tag = EDM_MPI_SendMetadata | instance * EDM_MPI_MessageTagWidth_;
   meta->receiveMetadataAsync(dest_, tag, comm_);
-}
-
-void MPIChannel::sendBuffer(const void* buf, size_t size, int instance, EDM_MPI_MessageTag tag) {
-  int commtag = tag | instance * EDM_MPI_MessageTagWidth_;
-  MPI_Send(buf, size, MPI_BYTE, dest_, commtag, comm_);
 }
 
 void MPIChannel::sendBufferAsync(
@@ -340,16 +327,6 @@ std::unique_ptr<TBufferFile> MPIChannel::receiveSerializedBuffer(int instance, i
   return buffer;
 }
 
-std::unique_ptr<TBufferFile> MPIChannel::receiveSerializedBufferAsync(int instance,
-                                                                      int bufSize,
-                                                                      std::vector<MPI_Request>& requests) {
-  int tag = EDM_MPI_SendSerializedProduct | instance * EDM_MPI_MessageTagWidth_;
-  auto buffer = std::make_unique<TBufferFile>(TBuffer::kRead, bufSize);
-  MPI_Request& request = requests.emplace_back();
-  MPI_Irecv(buffer->Buffer(), bufSize, MPI_BYTE, dest_, tag, comm_, &request);
-  return buffer;
-}
-
 void MPIChannel::receiveSerializedProduct_(int instance, TClass const* type, void* product) {
   int tag = EDM_MPI_SendSerializedProduct | instance * EDM_MPI_MessageTagWidth_;
   MPI_Message message;
@@ -360,23 +337,6 @@ void MPIChannel::receiveSerializedProduct_(int instance, TClass const* type, voi
   TBufferFile buffer{TBuffer::kRead, size};
   MPI_Mrecv(buffer.Buffer(), size, MPI_BYTE, &message, &status);
   type->Streamer(product, buffer);
-}
-
-void MPIChannel::sendTrivialCopyProduct(int instance, std::vector<std::span<const std::byte>> const& regions) {
-  int tag = EDM_MPI_SendTrivialCopyProduct | instance * EDM_MPI_MessageTagWidth_;
-  // TODO send the number of regions ?
-  for (size_t i = 0; i < regions.size(); ++i) {
-    if (regions[i].empty()) {
-      continue;
-    }
-    assert(regions[i].data() != nullptr);
-    MPI_Send(regions[i].data(), regions[i].size_bytes(), MPI_BYTE, dest_, tag, comm_);
-  }
-}
-
-void MPIChannel::sendTrivialCopyProduct(int instance, const ngt::ReaderBase& reader) {
-  auto regions = reader.regions();
-  sendTrivialCopyProduct(instance, regions);
 }
 
 void MPIChannel::sendTrivialCopyProductAsync(int instance,
@@ -398,18 +358,6 @@ void MPIChannel::waitAll(std::vector<MPI_Request>& requests) {
     return;
   }
   MPI_Waitall(requests.size(), requests.data(), MPI_STATUSES_IGNORE);
-}
-
-void MPIChannel::receiveTrivialCopyRegions(int instance, std::vector<std::span<std::byte>> const& regions) {
-  int tag = EDM_MPI_SendTrivialCopyProduct | instance * EDM_MPI_MessageTagWidth_;
-  // TODO receive and validate the number of regions ?
-  for (size_t i = 0; i < regions.size(); ++i) {
-    if (regions[i].empty()) {
-      continue;
-    }
-    assert(regions[i].data() != nullptr);
-    MPI_Recv(regions[i].data(), regions[i].size_bytes(), MPI_BYTE, dest_, tag, comm_, MPI_STATUS_IGNORE);
-  }
 }
 
 void MPIChannel::receiveTrivialCopyRegionsAsync(int instance,

@@ -15,6 +15,10 @@ process.MessageLogger.cerr.MPI = cms.untracked.PSet(
 process.load("HeterogeneousCore.MPIServices.MPIService_cfi")
 process.load("HeterogeneousCore.MPIServices.MPIConsistencyChecker_cfi")
 
+# needed for the portable MPI modules
+process.load("Configuration.StandardSequences.Accelerators_cff")
+process.load("HeterogeneousCore.AlpakaCore.ProcessAcceleratorAlpaka_cfi")
+
 process.load("Configuration.StandardSequences.Accelerators_cff")
 
 from HeterogeneousCore.MPICore.modules import *
@@ -26,8 +30,9 @@ process.source = MPISource(mode = 'CommWorld',
 process.maxEvents.input = -1
 
 # receive and validate a portable object, a portable collection, and some
-# portable multi-block collections
-process.receiver = MPIReceiver(
+# portable multi-block collections. The receiver puts its own "backend" product,
+# as every Alpaka producer does, so that product is not sent.
+process.receiver = MPIReceiverPortable_alpaka(
     upstream = "source",
     instance = 42,
     products = [
@@ -46,10 +51,6 @@ process.receiver = MPIReceiver(
         dict(
             type = "PortableHostCollection<portabletest::SoABlocks3<128,false> >",
             label = ""
-        ),
-        dict(
-            type = "ushort",
-            label = "backend"
         ),
         dict(
             type = "std::vector<double>",
@@ -73,50 +74,9 @@ process.validateEmptyVector = cms.EDAnalyzer("edmtest::GlobalVectorAnalyzer",
 )
 
 
-# Same thing, but this time disabling TrivialSerialisation so all products are
-# serialized through ROOT
-process.receiverNoTrivialSerialisation = MPIReceiver(
-    upstream = "receiver",
-    instance = 43,
-    enableTrivialSerialisation = False,
-    products = [
-        dict(
-            type = "PortableHostObject<portabletest::TestStruct>",
-            label = ""
-        ),
-        dict(
-            type = "PortableHostCollection<portabletest::TestSoALayout<128,false> >",
-            label = ""
-        ),
-        dict(
-            type = "PortableHostCollection<portabletest::SoABlocks2<128,false> >",
-            label = ""
-        ),
-        dict(
-            type = "PortableHostCollection<portabletest::SoABlocks3<128,false> >",
-            label = ""
-        ),
-        dict(
-            type = "ushort",
-            label = "backend"
-        )
-    ]
-)
-
-process.validatePortableCollectionsNoTrivialSerialisation = cms.EDAnalyzer("TestAlpakaAnalyzer",
-    source = cms.InputTag("receiverNoTrivialSerialisation")
-)
-
-process.validatePortableObjectNoTrivialSerialisation = cms.EDAnalyzer("TestAlpakaObjectAnalyzer",
-    source = cms.InputTag("receiverNoTrivialSerialisation")
-)
-
 process.pathSoA = cms.Path(
     process.receiver +
     process.validatePortableCollections +
     process.validatePortableObject +
-    process.validateEmptyVector +
-    process.receiverNoTrivialSerialisation +
-    process.validatePortableCollectionsNoTrivialSerialisation +
-    process.validatePortableObjectNoTrivialSerialisation
+    process.validateEmptyVector
 )

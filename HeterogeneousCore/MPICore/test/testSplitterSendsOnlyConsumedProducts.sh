@@ -5,13 +5,11 @@
 # runs as many times as in the single process. The configuration describes what
 # should be sent, and what should not.
 #
-# The configuration is split four times. The first three splits use
-# MPISender/MPIReceiver. The first one offloads the host modules, the second one
-# only thingsViaMixed, and the third one only checkLocalPortable, which reads the
-# host copies of Alpaka products. The fourth split uses
-# MPISenderPortable/MPIReceiverPortable (--use-portable-mpi-modules), which also
-# move the products of the Alpaka modules. The last two splits run again with
-# the GPUs hidden, and must give the same configurations.
+# The configuration is split four times. The first split offloads the host
+# modules, the second one only thingsViaMixed, the third one only
+# checkLocalPortable, which reads the host copies of Alpaka products, and the
+# fourth one also the Alpaka modules. The last two splits run again with the
+# GPUs hidden, and must give the same configurations.
 
 set -e
 
@@ -23,7 +21,7 @@ FAIL=0
 
 REMOTE_MODULES="fromSource viaSourceAlias fromLocalOther viaLocalAlias thingsViaMixed remoteSum remoteViaAlias checkESPrefer"
 LOCAL_MODULES="checkRemoteSum checkAliasOfRemoteSum checkRemoteViaAlias"
-# the Alpaka modules, of which the remote ones are offloaded only with --use-portable-mpi-modules
+# the Alpaka modules, of which the remote ones are offloaded only by the fourth split
 PORTABLE_REMOTE_MODULES="remotePortable useLocalPortable checkLocalPortable useAliasCollection verifyAliasObject \
 useLocalCollection"
 PORTABLE_LOCAL_MODULES="localPortable useRemotePortable checkRemotePortable checkRemotePortableCollections \
@@ -38,16 +36,15 @@ times_run() {
 # products $2. $2 has one "sender [(label, instance, type), ...]" line per
 # sender. The senders without data products are not listed. Also checks that
 # every MPI sender and receiver, with or without data products, has the class
-# of the portable MPI modules if $3 is "portable", and of the host ones
-# otherwise.
+# of the portable MPI modules.
 check_senders() {
     local actual
-    actual=$(python3 - "$1" "$3" <<'EOF'
+    actual=$(python3 - "$1" <<'EOF'
 import runpy
 import sys
 
 process = runpy.run_path(sys.argv[1])["process"]
-suffix = "Portable@alpaka" if sys.argv[2] == "portable" else ""
+suffix = "Portable@alpaka"
 if not any(module.type_().startswith(("MPISender", "MPIReceiver")) for module in process.producers_().values()):
     print("no MPI sender or receiver")
 for name, module in sorted(process.producers_().items()):
@@ -126,32 +123,31 @@ edmMpiSplitConfig $CONFIG --remote-modules thingsViaMixed -l $DIR/local_mixed.py
 check_senders $DIR/local_mixed.py "\
 mpiSenderRemote0Things [('things', '', 'std::vector<edmtest::Thing>')]"
 
-# 4. split the configuration offloading only checkLocalPortable, without the
-#    portable MPI modules. Only the host copies of the Alpaka products are sent,
-#    also on a GPU. Split again with the GPUs hidden, and check that the
-#    configurations are the same.
+# 4. split the configuration offloading only checkLocalPortable, which reads the
+#    host copies of the Alpaka products. The Alpaka products have
+#    backend-independent type names. Split again with the GPUs hidden, and check
+#    that the configurations are the same.
 edmMpiSplitConfig $CONFIG --remote-modules checkLocalPortable -l $DIR/local_host.py -r $DIR/remote_host.py
 check_dump_saw_gpu
 check_senders $DIR/local_host.py "\
 mpiSenderRemote0Localportable [\
-('localPortable', '', 'PortableHostCollection<portabletest::SoABlocks2<128,false> >'), \
-('localPortable', '', 'PortableHostCollection<portabletest::SoABlocks3<128,false> >'), \
-('localPortable', '', 'PortableHostCollection<portabletest::TestSoALayout<128,false> >')]"
+('localPortable', '', 'ALPAKA_ACCELERATOR_NAMESPACE::portabletest::TestDeviceCollection'), \
+('localPortable', '', 'ALPAKA_ACCELERATOR_NAMESPACE::portabletest::TestDeviceCollection2'), \
+('localPortable', '', 'ALPAKA_ACCELERATOR_NAMESPACE::portabletest::TestDeviceCollection3')]"
 check_senders $DIR/remote_host.py ""
 CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= edmMpiSplitConfig $CONFIG --remote-modules checkLocalPortable \
     -l $DIR/local_host_cpu.py -r $DIR/remote_host_cpu.py
 for part in local remote; do
     if ! diff -q $DIR/${part}_host.py $DIR/${part}_host_cpu.py; then
-        echo "FAIL: the $part configuration without the portable MPI modules depends on the presence of a GPU"
+        echo "FAIL: the $part configuration of checkLocalPortable depends on the presence of a GPU"
         FAIL=1
     fi
 done
 
-# 5. split the configuration with the portable MPI modules, and offload the
-#    Alpaka modules too. The host data products are sent as in 2. The Alpaka
+# 5. split the configuration, and offload the Alpaka modules too. The host data products are sent as in 2. The Alpaka
 #    products have backend-independent type names. Each Alpaka product is sent
 #    once, even when both the device product and its host copy are consumed.
-edmMpiSplitConfig $CONFIG --use-portable-mpi-modules --remote-modules $REMOTE_MODULES $PORTABLE_REMOTE_MODULES \
+edmMpiSplitConfig $CONFIG --remote-modules $REMOTE_MODULES $PORTABLE_REMOTE_MODULES \
     -l $DIR/local_portable.py -r $DIR/remote_portable.py
 check_dump_saw_gpu
 check_senders $DIR/local_portable.py "\
@@ -163,18 +159,18 @@ mpiSenderRemote0Localportable [\
 ('localPortable', '', 'ALPAKA_ACCELERATOR_NAMESPACE::portabletest::TestDeviceCollection3')]
 mpiSenderRemote0Localsum [('localSum', 'other', 'edmtest::IntProduct')]
 mpiSenderRemote0Source [('source', '', 'edmtest::IntProduct')]
-mpiSenderRemote0Things [('things', '', 'std::vector<edmtest::Thing>')]" portable
+mpiSenderRemote0Things [('things', '', 'std::vector<edmtest::Thing>')]"
 check_senders $DIR/remote_portable.py "\
 mpiSenderRemote0Group0 [('remoteSum', 'other', 'edmtest::IntProduct'), ('remoteViaAlias', '', 'edmtest::IntProduct')]
 mpiSenderRemote0Group3 [\
 ('remotePortable', '', 'ALPAKA_ACCELERATOR_NAMESPACE::portabletest::TestDeviceCollection'), \
 ('remotePortable', '', 'ALPAKA_ACCELERATOR_NAMESPACE::portabletest::TestDeviceCollection2'), \
 ('remotePortable', '', 'ALPAKA_ACCELERATOR_NAMESPACE::portabletest::TestDeviceCollection3'), \
-('remotePortable', '', 'ALPAKA_ACCELERATOR_NAMESPACE::portabletest::TestDeviceObject')]" portable
+('remotePortable', '', 'ALPAKA_ACCELERATOR_NAMESPACE::portabletest::TestDeviceObject')]"
 
 # 6. split again with the GPUs hidden, and check that the configurations are
 #    the same
-CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= edmMpiSplitConfig $CONFIG --use-portable-mpi-modules \
+CUDA_VISIBLE_DEVICES= HIP_VISIBLE_DEVICES= edmMpiSplitConfig $CONFIG \
     --remote-modules $REMOTE_MODULES $PORTABLE_REMOTE_MODULES \
     -l $DIR/local_portable_cpu.py -r $DIR/remote_portable_cpu.py
 for part in local remote; do

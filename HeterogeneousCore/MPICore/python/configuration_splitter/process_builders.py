@@ -3,7 +3,7 @@ Methods that build the components of a split. These are called only by
 split_remote.py:
 
   - the remote cms.Process, and the MPIController of the local process;
-  - the MPISender/MPIReceiver pairs that move data products between the
+  - the MPISenderPortable/MPIReceiverPortable pairs that move data products between the
     processes;
   - the EDAliases that make the moved data products visible under the labels
     the consumers use;
@@ -143,7 +143,7 @@ def _branch_label(module, product_instance):
 def _type_name(product):
     """
     The C++ type of a data product, for the `products` parameter of a sender or a receiver.
-    For an Alpaka product moved by the portable MPI modules, use the backend-independent name
+    For an Alpaka product, use the backend-independent name
     stored by annotate_portable_types().
     """
     return product.get("portable_type", product["type"])
@@ -155,7 +155,7 @@ def _branch_label_of(product):
 
 
 def _sender_psets(products):
-    """Write one PSet per data product, for the `products` parameter of an MPISender."""
+    """Write one PSet per data product, for the `products` parameter of an MPISenderPortable."""
     return [
         cms.PSet(
             type=cms.string(_type_name(p)),
@@ -165,22 +165,17 @@ def _sender_psets(products):
     ]
 
 
-def _receiver_psets(products, grouped):
-    """Write one PSet per data product, for the `products` parameter of an MPIReceiver."""
-    return [
-        cms.PSet(
-            type=cms.string(_type_name(p)),
-            label=cms.string(
-                _branch_label(p["module"], p["product_instance"]) if grouped else p["product_instance"]
-            ),
-        )
-        for p in products
-    ]
-
-
-def create_sender(products, instance, upstream, activity=None, portable=False):
+def _receiver_psets(products):
     """
-    Create an MPISender. With `portable`, create an MPISenderPortable
+    Write one PSet per data product, for the `products` parameter of an MPIReceiverPortable. The
+    receiver registers each data product under the product instance modulelabel@instance.
+    """
+    return [cms.PSet(type=cms.string(_type_name(p)), label=cms.string(_branch_label_of(p))) for p in products]
+
+
+def create_sender(products, instance, upstream, activity=None):
+    """
+    Create an MPISenderPortable
     """
     parameters = dict(
         upstream=cms.InputTag(upstream),
@@ -191,19 +186,19 @@ def create_sender(products, instance, upstream, activity=None, portable=False):
     if activity is not None:
         parameters["activity"] = cms.InputTag(activity)
 
-    return cms.EDProducer("MPISenderPortable@alpaka" if portable else "MPISender", **parameters)
+    return cms.EDProducer("MPISenderPortable@alpaka", **parameters)
 
 
-def create_receiver(products, instance, upstream, activity=False, portable=False, grouped=False):
+def create_receiver(products, instance, upstream, activity=False):
     """
-    Create an MPIReceiver. With `portable`, create an MPIReceiverPortable
+    Create an MPIReceiverPortable
     """
     return cms.EDProducer(
-        "MPIReceiverPortable@alpaka" if portable else "MPIReceiver",
+        "MPIReceiverPortable@alpaka",
         upstream=cms.InputTag(upstream),
         instance=cms.int32(instance),
         # write one PSet per data product
-        products=cms.VPSet(*_receiver_psets(products, grouped)),
+        products=cms.VPSet(*_receiver_psets(products)),
         activity=cms.bool(activity),
     )
 
@@ -214,7 +209,7 @@ def alias_entry(product, to_instance, grouped):
     friendly type, and the product instance it has in the module the EDAlias points to (a
     receiver registers it as modulelabel@instance when `grouped`).
 
-    An Alpaka product moved by the portable MPI modules has a different type on each backend, so
+    An Alpaka product moved by the MPI modules has a different type on each backend, so
     its entry uses the "*" wildcard as the type. The wildcard also covers the host copy of a
     device product.
     """
@@ -260,7 +255,7 @@ def create_alias(entries):
 def add_activity_filter(process, module_name, filter_name):
     """
     creates a PathStateRelease filter, that stops its path unless the token
-    carried by `module_name`, (an MPIReceiver), arrived with the event.
+    carried by `module_name`, (an MPIReceiverPortable), arrived with the event.
     """
     filter_object =  cms.EDFilter("PathStateRelease",
             state = cms.InputTag(module_name)

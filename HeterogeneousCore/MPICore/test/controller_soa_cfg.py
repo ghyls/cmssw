@@ -48,7 +48,7 @@ process.producePortableObjects = cms.EDProducer("TestAlpakaProducer@alpaka",
 # an empty std::vector, whose data may have a null address, sent as a trivially-copied product
 process.emptyVector = cms.EDProducer("edmtest::GlobalVectorProducer", values = cms.vdouble())
 
-process.sender = MPISender(
+process.sender = MPISenderPortable_alpaka(
     upstream = "mpiController",
     instance = 42,
     products = [ dict(
@@ -68,40 +68,8 @@ process.sender = MPISender(
         name = 'producePortableObjects'
     ),
     dict(
-        type = "ushort",
-        name = 'producePortableObjects:backend'
-    ),
-    dict(
         type = "std::vector<double>",
         name = 'emptyVector'
-    )]
-)
-
-# Same thing, but this time disabling TrivialSerialisation so all products are
-# serialized through ROOT
-process.senderNoTrivialSerialisation = MPISender(
-    upstream = "sender",
-    instance = 43,
-    enableTrivialSerialisation = False,
-    products = [ dict(
-        type = "PortableHostObject<portabletest::TestStruct>",
-        name = 'producePortableObjects'
-    ),
-    dict(
-        type = "PortableHostCollection<portabletest::TestSoALayout<128,false> >",
-        name = 'producePortableObjects'
-    ),
-    dict(
-        type = "PortableHostCollection<portabletest::SoABlocks2<128,false> >",
-        name = 'producePortableObjects'
-    ),
-    dict(
-        type = "PortableHostCollection<portabletest::SoABlocks3<128,false> >",
-        name = 'producePortableObjects'
-    ),
-    dict(
-        type = "ushort",
-        name = 'producePortableObjects:backend'
     )]
 )
 
@@ -109,6 +77,5 @@ process.pathSoA = cms.Path(
     process.mpiController +
     process.producePortableObjects +
     process.emptyVector +
-    process.sender +
-    process.senderNoTrivialSerialisation
+    process.sender
 )

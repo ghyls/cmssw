@@ -22,7 +22,6 @@
 #include "DataFormats/Provenance/interface/ProvenanceFwd.h"
 #include "HeterogeneousCore/MPICore/interface/messages.h"
 #include "HeterogeneousCore/MPICore/interface/metadata.h"
-#include "HeterogeneousCore/TrivialSerialisation/interface/ReaderBase.h"
 
 // Avoid false sharing by aligning the whole class to a cache line.
 class alignas(64) MPIChannel {
@@ -113,14 +112,9 @@ public:
     return receiveEventAuxiliary_(aux, slot, message);
   }
 
-  void sendMetadata(int instance, std::shared_ptr<ProductMetadataBuilder> meta);
   MPI_Request sendMetadataAsync(int instance, std::shared_ptr<ProductMetadataBuilder> meta);
-  static void waitMetadata(MPI_Request& request);
   void receiveMetadata(int instance, std::shared_ptr<ProductMetadataBuilder> meta);
   void receiveMetadataAsync(int instance, std::shared_ptr<ProductMetadataBuilder> meta);
-
-  // send buffer of serialized products
-  void sendBuffer(const void* buf, size_t size, int instance, EDM_MPI_MessageTag tag);
 
   // non-blocking send of a buffer of serialized products; appends one MPI_Request to the requests vector.
   // The caller is responsible for keeping the buffer alive until the request completes.
@@ -164,39 +158,14 @@ public:
   // receive product buffer of known size
   std::unique_ptr<TBufferFile> receiveSerializedBuffer(int instance, int bufSize);
 
-  // non-blocking receive of a product buffer of known size; appends one MPI_Request to the requests vector.
-  // The returned buffer must be kept alive until the request completes.
-  std::unique_ptr<TBufferFile> receiveSerializedBufferAsync(int instance, int bufSize, std::vector<MPI_Request>& requests);
-
-  // transfer a pre-formed list of memory regions
-  void sendTrivialCopyProduct(int instance, std::vector<std::span<const std::byte>> const& regions);
-
-  // transfer a wrapped object using its MemoryCopyTraits
-  void sendTrivialCopyProduct(int instance, const ngt::ReaderBase& reader);
-
   // non-blocking transfer of a pre-formed list of memory regions; appends one MPI_Request per memory region to the
   // requests vector. The caller is responsible for keeping the memory regions alive until the requests complete.
   void sendTrivialCopyProductAsync(int instance,
                                    std::vector<std::span<const std::byte>> const& regions,
                                    std::vector<MPI_Request>& requests);
 
-  // send from a device reader (any type with regions())
-  template <typename Reader>
-  void sendTrivialCopyProduct(int instance, const Reader& reader) {
-    auto const& regions = reader.regions();
-    sendTrivialCopyProduct(instance, regions);
-  }
-
   // wait for a batch of MPI requests to complete
   static void waitAll(std::vector<MPI_Request>& requests);
-
-  // receive into a pre-formed list of memory regions, or into a host or device writer (any type with regions())
-  void receiveTrivialCopyRegions(int instance, std::vector<std::span<std::byte>> const& regions);
-
-  template <typename Writer>
-  void receiveInitializedTrivialCopy(int instance, Writer& writer) {
-    receiveTrivialCopyRegions(instance, writer.regions());
-  }
 
   // non-blocking receive into a pre-formed list of memory regions, or into a host or device writer (any type with
   // regions()); appends one MPI_Request per memory region to the requests vector.

@@ -18,6 +18,10 @@ process.MessageLogger.cerr.MPI = cms.untracked.PSet(
 process.load("HeterogeneousCore.MPIServices.MPIService_cfi")
 process.load("HeterogeneousCore.MPIServices.MPIConsistencyChecker_cfi")
 
+# needed for the portable MPI modules
+process.load("Configuration.StandardSequences.Accelerators_cff")
+process.load("HeterogeneousCore.AlpakaCore.ProcessAcceleratorAlpaka_cfi")
+
 from eventlist_cff import eventlist
 process.source = cms.Source("EmptySourceFromEventIDs",
     events = cms.untracked(eventlist)
@@ -40,7 +44,7 @@ process.mpiController1 = MPIController(
     followerProcessName = 'Follower1'
 )
 
-process.sender1 = MPISender(
+process.sender1 = MPISenderPortable_alpaka(
     upstream = "mpiController1",
     instance = 11,
     products = [ dict(
@@ -50,7 +54,7 @@ process.sender1 = MPISender(
     
 )
 
-process.othersender1 = MPISender(
+process.othersender1 = MPISenderPortable_alpaka(
     upstream = "mpiController1",
     instance = 12,
     products = [ dict(
@@ -59,7 +63,7 @@ process.othersender1 = MPISender(
     )]
 )
 
-process.receiver1 = MPIReceiver(
+process.receiver1 = MPIReceiverPortable_alpaka(
     upstream = "othersender1",   # guarantees that this module will only run after "othersender1" has run
     instance = 13,
     products = [ dict(
@@ -89,7 +93,7 @@ process.mpiController2 = MPIController(
     followerProcessName = 'Follower2'
 )
 
-process.sender2 = MPISender(
+process.sender2 = MPISenderPortable_alpaka(
     upstream = "mpiController2",
     instance = 21,
     products = [ dict(
@@ -98,7 +102,7 @@ process.sender2 = MPISender(
     )]
 )
 
-process.receiver2 = MPIReceiver(
+process.receiver2 = MPIReceiverPortable_alpaka(
     upstream = "sender2",   # guarantees that this module will only run after "sender2" has run
     instance = 22,
     products = [ dict(

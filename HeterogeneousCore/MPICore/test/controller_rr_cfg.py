@@ -18,6 +18,10 @@ process.MessageLogger.cerr.MPI = cms.untracked.PSet(
 process.load("HeterogeneousCore.MPIServices.MPIService_cfi")
 process.load("HeterogeneousCore.MPIServices.MPIConsistencyChecker_cfi")
 
+# needed for the portable MPI modules
+process.load("Configuration.StandardSequences.Accelerators_cff")
+process.load("HeterogeneousCore.AlpakaCore.ProcessAcceleratorAlpaka_cfi")
+
 from eventlist_cff import eventlist
 process.source = cms.Source("EmptySourceFromEventIDs",
     events = cms.untracked(eventlist)
@@ -38,7 +42,7 @@ process.initialcheck = cms.EDAnalyzer("edmtest::EventIDValidator",
     source = cms.untracked.InputTag('ids')
 )
 
-process.sender = MPISender(
+process.sender = MPISenderPortable_alpaka(
     upstream = "mpiController",
     instance = 42,
     products = [ dict(
@@ -47,7 +51,7 @@ process.sender = MPISender(
     )]
 )
 
-process.othersender = MPISender(
+process.othersender = MPISenderPortable_alpaka(
     upstream = "mpiController",
     instance = 19,
     products = [ dict(
@@ -56,7 +60,7 @@ process.othersender = MPISender(
     )]
 )
 
-process.receiver = MPIReceiver(
+process.receiver = MPIReceiverPortable_alpaka(
     upstream = "othersender",   # guarantees that this module will only run after "othersender" has run
     instance = 99,
     products = [ dict(

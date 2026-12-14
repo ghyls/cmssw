@@ -45,7 +45,7 @@ import FWCore.ParameterSet.Config as cms
 # sent, or is sent under the wrong label, makes them fail or throw
 # ProductNotFound.
 #
-# With --use-portable-mpi-modules, the Alpaka modules are offloaded too.
+# The fourth split of the test offloads the Alpaka modules too.
 #
 # The local process should send to the remote one:
 #    - the three collections of localPortable, read by useLocalPortable and
@@ -59,7 +59,7 @@ import FWCore.ParameterSet.Config as cms
 #      through the EDAlias portableAlias by useAliasCollection and
 #      verifyAliasObject. The EDAlias takes all the products of both producers
 #      under the product instance "", so the splitter recreates it with the type
-#      "*". The receivers of the portable MPI modules take labels of their
+#      "*". The receivers take labels of their
 #      own, so the entries do not cover the tokens that the receivers put under
 #      that product instance. verifyAliasObject checks the values of the
 #      object. useLocalCollection reads the collection of localCollection
@@ -70,8 +70,8 @@ import FWCore.ParameterSet.Config as cms
 #      useRemotePortable, checkRemotePortable and
 #      checkRemotePortableCollections.
 #
-# Offloading only checkLocalPortable without --use-portable-mpi-modules should
-# send the host copies of the three collections of localPortable, also on a GPU.
+# Offloading only checkLocalPortable should send the three collections of
+# localPortable with their backend-independent device types, as above.
 #
 # The generated configurations should be the same with and without a GPU.
 #

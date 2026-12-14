@@ -21,6 +21,10 @@ process.MessageLogger.cerr.MPI = cms.untracked.PSet(
 process.load("HeterogeneousCore.MPIServices.MPIService_cfi")
 process.load("HeterogeneousCore.MPIServices.MPIConsistencyChecker_cfi")
 
+# needed for the portable MPI modules
+process.load("Configuration.StandardSequences.Accelerators_cff")
+process.load("HeterogeneousCore.AlpakaCore.ProcessAcceleratorAlpaka_cfi")
+
 from eventlist_cff import eventlist
 process.source = cms.Source("EmptySourceFromEventIDs",
     events = cms.untracked(eventlist)
@@ -28,7 +32,7 @@ process.source = cms.Source("EmptySourceFromEventIDs",
 
 process.maxEvents.input = 30
 
-from HeterogeneousCore.MPICore.modules import MPIController, MPISender, MPIReceiver
+from HeterogeneousCore.MPICore.modules import MPIController, MPISenderPortable_alpaka, MPIReceiverPortable_alpaka
 
 process.mpiController = MPIController(
     mode = 'CommWorld',
@@ -40,7 +44,7 @@ process.eventIDProducer = cms.EDProducer("edmtest::EventIDProducer")
 
 # Send the EventID to the Follower. The Follower will run a ModuloEventIDFilter
 # and send back the results.
-process.sender = MPISender(
+process.sender = MPISenderPortable_alpaka(
     upstream = "mpiController",
     instance = 42,
     products = [ dict(
@@ -52,7 +56,7 @@ process.sender = MPISender(
 # Receive a PathStateToken back from the Follower. This token will be present if
 # the remore filter passed, and missing otherwise (see follower_filters_cfg.py for
 # details)
-process.receiver = MPIReceiver(
+process.receiver = MPIReceiverPortable_alpaka(
     upstream = "sender",
     instance = 99,
     activity = cms.bool(True)

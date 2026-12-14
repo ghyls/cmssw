@@ -17,7 +17,11 @@ process.MessageLogger.cerr.MPI = cms.untracked.PSet(
 process.load("HeterogeneousCore.MPIServices.MPIService_cfi")
 process.load("HeterogeneousCore.MPIServices.MPIConsistencyChecker_cfi")
 
-from HeterogeneousCore.MPICore.modules import MPISource, MPIReceiver, MPISender
+# needed for the portable MPI modules
+process.load("Configuration.StandardSequences.Accelerators_cff")
+process.load("HeterogeneousCore.AlpakaCore.ProcessAcceleratorAlpaka_cfi")
+
+from HeterogeneousCore.MPICore.modules import MPISource, MPIReceiverPortable_alpaka, MPISenderPortable_alpaka
 
 process.source = MPISource(
     mode = 'CommWorld',
@@ -27,7 +31,7 @@ process.source = MPISource(
 process.maxEvents.input = -1
 
 # Receive EventIDs from the Controller
-process.receiver = MPIReceiver(
+process.receiver = MPIReceiverPortable_alpaka(
     upstream = "source",
     instance = 42,
     products = [ dict(
@@ -45,15 +49,15 @@ process.remoteFilter = cms.EDFilter("ModuloEventIDFilter",
 
 # This producer will be scheduled after the filter above, and will produce a
 # `edm::PathStateToken` if the filter passes. If filter does not pass, this module
-# will not run, and MPISender will detect the missing token.
+# will not run, and MPISenderPortable will detect the missing token.
 from FWCore.Modules.modules import PathStateCapture
 process.remoteCapture = PathStateCapture()
 
 # Send back the PathStateToken to the Controller. Filtered-out events will be
-# detected by MPISender because for them, the PathStateToken will be missing. When
-# sending the metadata of such events, the MPISender will set `productCount = -1`
+# detected by MPISenderPortable because for them, the PathStateToken will be missing. When
+# sending the metadata of such events, the MPISenderPortable will set `productCount = -1`
 # to indicate that the event was filtered out.
-process.sender = MPISender(
+process.sender = MPISenderPortable_alpaka(
     upstream = "receiver",
     instance = 99,
     activity = "remoteCapture"

@@ -17,6 +17,10 @@ process.MessageLogger.cerr.MPI = cms.untracked.PSet(
 process.load("HeterogeneousCore.MPIServices.MPIService_cfi")
 process.load("HeterogeneousCore.MPIServices.MPIConsistencyChecker_cfi")
 
+# needed for the portable MPI modules
+process.load("Configuration.StandardSequences.Accelerators_cff")
+process.load("HeterogeneousCore.AlpakaCore.ProcessAcceleratorAlpaka_cfi")
+
 from HeterogeneousCore.MPICore.modules import *
 
 process.source = MPISource(
@@ -30,7 +34,7 @@ process.maxEvents.input = -1
 #from HeterogeneousCore.MPICore.mpiReporter_cfi import mpiReporter as mpiReporter_
 #process.reporter = mpiReporter_.clone()
 
-process.receiver = MPIReceiver(
+process.receiver = MPIReceiverPortable_alpaka(
     upstream = "source",
     instance = 11,
     products = [ dict(
@@ -39,7 +43,7 @@ process.receiver = MPIReceiver(
     )]
 )
 
-process.otherreceiver = MPIReceiver(
+process.otherreceiver = MPIReceiverPortable_alpaka(
     upstream = "source",
     instance = 12,
     products = [ dict(
@@ -48,7 +52,7 @@ process.otherreceiver = MPIReceiver(
     )]
 )
 
-process.sender = MPISender(
+process.sender = MPISenderPortable_alpaka(
     upstream = "otherreceiver", # guarantees that this module will only run after otherreceiver has run
     instance = 13,
     products = cms.VPSet(cms.PSet(
