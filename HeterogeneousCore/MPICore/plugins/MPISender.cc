@@ -8,6 +8,9 @@
 #include <string_view>
 #include <vector>
 
+// MPI headers
+#include <mpi.h>
+
 // ROOT headers
 #include <TBufferFile.h>
 #include <TClass.h>
@@ -69,6 +72,9 @@ public:
       entry.type = edm::TypeWithDict::byName(type);
       entry.wrappedType = edm::TypeWithDict::byName("edm::Wrapper<" + type + ">");
       entry.token = this->consumes(edm::TypeToGet{edm::TypeID{entry.type.typeInfo()}, edm::PRODUCT_TYPE}, input_tag);
+      if (enableTrivialSerialisation_) {
+        entry.serialiser = ngt::SerialiserFactory::get()->tryToCreate(entry.type.typeInfo().name());
+      }
 
       LogDebug("MPISender") << "send product \"" << input_tag.label() << '_' << input_tag.instance() << '_'
                             << input_tag.process() << "\" of type \"" << entry.type.name()
@@ -133,15 +139,10 @@ public:
 
         if (handle.isValid()) {
           edm::WrapperBase const* wrapper = handle.product();
-          std::unique_ptr<ngt::SerialiserBase> serialiser;
-          if (enableTrivialSerialisation_) {
-            serialiser = ngt::SerialiserFactory::get()->tryToCreate(entry.type.typeInfo().name());
-          }
-
-          if (serialiser) {
+          if (entry.serialiser) {
             LogDebug("MPISender") << "Found serializer for type \"" << entry.type.name() << "\" ("
                                   << entry.type.typeInfo().name() << ")";
-            auto reader = serialiser->reader(*wrapper);
+            auto reader = entry.serialiser->reader(*wrapper);
             ngt::AnyBuffer buffer = reader->parameters();
             meta->addTrivialCopy(buffer.data(), buffer.size_bytes());
             readers.push_back(std::move(reader));
@@ -170,7 +171,9 @@ public:
     as->runAsync(
         std::move(holder),
         [this, token, meta = std::move(meta), readers = std::move(readers)]() {
-          token.channel()->sendMetadata(instance_, meta);
+          // post all the sends at once, and wait for all of them to complete
+          std::vector<MPI_Request> requests;
+          requests.push_back(token.channel()->sendMetadataAsync(instance_, meta));
           if (has_serialized_) {
 #ifdef EDM_ML_DEBUG
             {
@@ -182,11 +185,13 @@ public:
               }
             }
 #endif
-            token.channel()->sendBuffer(buffer_->Buffer(), buffer_->Length(), instance_, EDM_MPI_SendSerializedProduct);
+            token.channel()->sendBufferAsync(
+                buffer_->Buffer(), buffer_->Length(), instance_, EDM_MPI_SendSerializedProduct, requests);
           }
           for (auto const& reader : readers) {
-            token.channel()->sendTrivialCopyProduct(instance_, *reader);
+            token.channel()->sendTrivialCopyProductAsync(instance_, reader->regions(), requests);
           }
+          MPIChannel::waitAll(requests);
         },
         []() { return "Calling MPISender::acquire()"; });
   }
@@ -242,6 +247,8 @@ private:
   struct Entry {
     edm::TypeWithDict type;
     edm::TypeWithDict wrappedType;
+    // the trivial serialiser of the type, if there is one and enableTrivialSerialisation is true
+    std::unique_ptr<ngt::SerialiserBase> serialiser;
     edm::EDGetToken token;
   };
 

@@ -355,29 +355,32 @@ namespace ALPAKA_ACCELERATOR_NAMESPACE {
         }
       }
 
-      // Send metadata immediately; wait for its completion in runAsync before
-      // sending product data. productMetadata will be passed to runAsync so it
-      // is kept alive until sendMetadataAsync completes.
+      // Send metadata immediately, and wait for its completion in runAsync
+      // together with the product data. productMetadata will be passed to
+      // runAsync so it is kept alive until sendMetadataAsync completes.
       auto productMetadataRequest =
           std::make_shared<MPI_Request>(token.channel()->sendMetadataAsync(instance_, productMetadata));
 
-      // Lambda that waits for device work and the metadata send, then sends
-      // all data products, to be passed to runAsync.
+      // Lambda that waits for device work, then sends all data products and
+      // waits for all the sends, to be passed to runAsync.
       auto sendData =
           [token, instance = instance_, productMetadata, productMetadataRequest, toBeSent, isActive, deviceMetadata]() {
             if (deviceMetadata) {
               alpaka::wait(deviceMetadata->queue());
             }
-            MPIChannel::waitMetadata(*productMetadataRequest);
+            // post all the sends at once, and wait for all of them to complete
+            std::vector<MPI_Request> requests{*productMetadataRequest};
             if (isActive) {
               if (toBeSent->rootBuffer)
-                token.channel()->sendBuffer(toBeSent->rootBuffer->Buffer(),
-                                            toBeSent->rootBuffer->Length(),
-                                            instance,
-                                            EDM_MPI_SendSerializedProduct);
+                token.channel()->sendBufferAsync(toBeSent->rootBuffer->Buffer(),
+                                                 toBeSent->rootBuffer->Length(),
+                                                 instance,
+                                                 EDM_MPI_SendSerializedProduct,
+                                                 requests);
               for (auto const& regions : toBeSent->pendingRegions)
-                token.channel()->sendTrivialCopyProduct(instance, regions);
+                token.channel()->sendTrivialCopyProductAsync(instance, regions, requests);
             }
+            MPIChannel::waitAll(requests);
           };
 
       edm::Service<edm::Async> asyncService;

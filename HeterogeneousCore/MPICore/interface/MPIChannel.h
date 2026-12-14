@@ -122,6 +122,11 @@ public:
   // send buffer of serialized products
   void sendBuffer(const void* buf, size_t size, int instance, EDM_MPI_MessageTag tag);
 
+  // non-blocking send of a buffer of serialized products; appends one MPI_Request to the requests vector.
+  // The caller is responsible for keeping the buffer alive until the request completes.
+  void sendBufferAsync(
+      const void* buf, size_t size, int instance, EDM_MPI_MessageTag tag, std::vector<MPI_Request>& requests);
+
   // serialize an object of type T using its ROOT dictionary, and transmit it
   template <typename T>
   void sendProduct(int instance, T const& product) {
@@ -159,11 +164,21 @@ public:
   // receive product buffer of known size
   std::unique_ptr<TBufferFile> receiveSerializedBuffer(int instance, int bufSize);
 
+  // non-blocking receive of a product buffer of known size; appends one MPI_Request to the requests vector.
+  // The returned buffer must be kept alive until the request completes.
+  std::unique_ptr<TBufferFile> receiveSerializedBufferAsync(int instance, int bufSize, std::vector<MPI_Request>& requests);
+
   // transfer a pre-formed list of memory regions
   void sendTrivialCopyProduct(int instance, std::vector<std::span<const std::byte>> const& regions);
 
   // transfer a wrapped object using its MemoryCopyTraits
   void sendTrivialCopyProduct(int instance, const ngt::ReaderBase& reader);
+
+  // non-blocking transfer of a pre-formed list of memory regions; appends one MPI_Request per memory region to the
+  // requests vector. The caller is responsible for keeping the memory regions alive until the requests complete.
+  void sendTrivialCopyProductAsync(int instance,
+                                   std::vector<std::span<const std::byte>> const& regions,
+                                   std::vector<MPI_Request>& requests);
 
   // send from a device reader (any type with regions())
   template <typename Reader>

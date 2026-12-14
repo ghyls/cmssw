@@ -1,9 +1,16 @@
 // C++ include files
 #include <cassert>
 #include <condition_variable>
+#include <cstdlib>
+#include <cstring>
+#include <iomanip>
 #include <memory>
 #include <mutex>
 #include <utility>
+#include <vector>
+
+// MPI headers
+#include <mpi.h>
 
 // ROOT headers
 #include <TBufferFile.h>
@@ -32,6 +39,7 @@
 #include "HeterogeneousCore/TrivialSerialisation/interface/AnyBuffer.h"
 #include "HeterogeneousCore/TrivialSerialisation/interface/SerialiserBase.h"
 #include "HeterogeneousCore/TrivialSerialisation/interface/SerialiserFactory.h"
+#include "HeterogeneousCore/TrivialSerialisation/interface/WriterBase.h"
 
 class MPIReceiver : public edm::stream::EDProducer<edm::ExternalWork, edm::GlobalCache<MutableOnceFlag>> {
 public:
@@ -61,6 +69,9 @@ public:
       entry.type = edm::TypeWithDict::byName(type);
       entry.wrappedType = edm::TypeWithDict::byName("edm::Wrapper<" + type + ">");
       entry.token = produces(edm::TypeID{entry.type.typeInfo()}, label);
+      if (enableTrivialSerialisation_) {
+        entry.serialiser = ngt::SerialiserFactory::get()->tryToCreate(entry.type.typeInfo().name());
+      }
 
       LogTrace("MPIReceiver") << "receive type \"" << entry.type.name() << "\" for label \"" << label
                               << "\" over MPI channel instance " << this->instance_;
@@ -114,67 +125,71 @@ public:
             return;
           }
 
+          // post all the receives at once, and wait for all of them to complete
+          std::vector<MPI_Request> requests;
           std::unique_ptr<TBufferFile> serialized_buffer;
           if (received_meta_->hasSerialized()) {
             serialized_buffer =
-                token.channel()->receiveSerializedBuffer(instance_, received_meta_->serializedBufferSize());
-#ifdef EDM_ML_DEBUG
-            {
-              edm::LogSystem msg("MPIReceiver");
-              msg << "Received serialised product:\n";
-              for (int i = 0; i < received_meta_->serializedBufferSize(); ++i) {
-                msg << "0x" << std::hex << std::setw(2) << std::setfill('0')
-                    << (unsigned int)(unsigned char)serialized_buffer->Buffer()[i] << (i % 16 == 15 ? '\n' : ' ');
-              }
-            }
-#endif
+                token.channel()->receiveSerializedBufferAsync(instance_, received_meta_->serializedBufferSize(), requests);
           }
 
+          // the products serialised with ROOT, deserialised in their order once the buffer has been received
+          std::vector<size_t> serialized;
+          std::vector<std::pair<size_t, std::unique_ptr<ngt::WriterBase>>> writers;
           for (size_t i = 0; i < products_.size(); ++i) {
             auto product_meta = received_meta_->getNext();
-            if (product_meta.kind == ProductMetadata::Kind::Missing) {
-              continue;
-            }
-
-            auto const& entry = products_[i];
-
             if (product_meta.kind == ProductMetadata::Kind::Serialized) {
-              std::unique_ptr<edm::WrapperBase> wrapper(
-                  reinterpret_cast<edm::WrapperBase*>(entry.wrappedType.getClass()->New()));
-              assert(static_cast<int32_t>(serialized_buffer->Length() + product_meta.sizeMeta) <=
-                         received_meta_->serializedBufferSize() &&
-                     "serialized data buffer is shorter than expected");
-              entry.wrappedType.getClass()->Streamer(wrapper.get(), *serialized_buffer);
-              received_wrappers_[i] = std::move(wrapper);
-            }
-
-            else if (product_meta.kind == ProductMetadata::Kind::TrivialCopy) {
+              serialized.push_back(i);
+            } else if (product_meta.kind == ProductMetadata::Kind::TrivialCopy) {
               if (not enableTrivialSerialisation_) {
                 edm::LogError("MPIReceiver")
                     << "Received a trivially-serialised product, but enableTrivialSerialisation is set to false in "
                        "this MPIReceiver. Please check that the MPISender and MPIReceiver have consistent settings.";
                 MPI_Abort(MPI_COMM_WORLD, EXIT_FAILURE);
               }
-              std::unique_ptr<ngt::SerialiserBase> serialiser =
-                  ngt::SerialiserFactory::get()->tryToCreate(entry.type.typeInfo().name());
-              if (not serialiser) {
+              auto const& entry = products_[i];
+              if (not entry.serialiser) {
                 throw cms::Exception("SerializerError")
                     << "Receiver could not retrieve its serializer when it was expected";
               }
-              auto writer = serialiser->writer();
+              auto writer = entry.serialiser->writer();
               ngt::AnyBuffer buffer = writer->uninitialized_parameters();  // constructs buffer with typeid
               assert(buffer.size_bytes() == product_meta.sizeMeta);
               std::memcpy(buffer.data(), product_meta.trivialCopyOffset, product_meta.sizeMeta);
               writer->initialize(buffer);
-              token.channel()->receiveInitializedTrivialCopy(instance_, *writer);
-              writer->finalize();
-              received_wrappers_[i] = writer->get();
+              token.channel()->receiveInitializedTrivialCopyAsync(instance_, *writer, requests);
+              writers.emplace_back(i, std::move(writer));
             }
           }
 
-          if (received_meta_->hasSerialized()) {
+          MPIChannel::waitAll(requests);
+
+#ifdef EDM_ML_DEBUG
+          if (serialized_buffer) {
+            edm::LogSystem msg("MPIReceiver");
+            msg << "Received serialised product:\n";
+            for (int i = 0; i < received_meta_->serializedBufferSize(); ++i) {
+              msg << "0x" << std::hex << std::setw(2) << std::setfill('0')
+                  << (unsigned int)(unsigned char)serialized_buffer->Buffer()[i] << (i % 16 == 15 ? '\n' : ' ');
+            }
+          }
+#endif
+
+          for (size_t i : serialized) {
+            auto const& entry = products_[i];
+            std::unique_ptr<edm::WrapperBase> wrapper(
+                reinterpret_cast<edm::WrapperBase*>(entry.wrappedType.getClass()->New()));
+            entry.wrappedType.getClass()->Streamer(wrapper.get(), *serialized_buffer);
+            received_wrappers_[i] = std::move(wrapper);
+          }
+          if (serialized_buffer) {
             assert(serialized_buffer->Length() == received_meta_->serializedBufferSize() &&
                    "serialized data buffer is not equal to the expected length");
+          }
+
+          for (auto& [i, writer] : writers) {
+            writer->finalize();
+            received_wrappers_[i] = writer->get();
           }
         },
         []() { return "Calling MPIReceiver::acquire()"; });
@@ -240,6 +255,8 @@ private:
   struct Entry {
     edm::TypeWithDict type;
     edm::TypeWithDict wrappedType;
+    // the trivial serialiser of the type, if there is one and enableTrivialSerialisation is true
+    std::unique_ptr<ngt::SerialiserBase> serialiser;
     edm::EDPutToken token;
   };
 
